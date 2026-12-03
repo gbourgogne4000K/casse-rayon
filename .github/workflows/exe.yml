@@ -1,0 +1,30 @@
+name: Fabriquer l'exe
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - run: node --test tests/coeur.test.js
+      - run: dotnet publish exe/CasseRayon.csproj -c Release -r win-x64 -o dist
+      - name: Vérifier que l'exe démarre, lit et enregistre
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/CasseRayon.exe --sans-fenetre -PassThru
+          $f = 'dist/CasseRayon-donnees/ouvert.txt'
+          for ($i = 0; $i -lt 40 -and -not (Test-Path $f); $i++) { Start-Sleep 1 }
+          $u = [Uri](Get-Content $f -Raw); $b = $u.GetLeftPart('Authority'); $h = @{ 'X-Jeton' = $u.Query.Substring(3) }
+          if ((Invoke-WebRequest $u).Content -notmatch 'Casse-Rayon') { throw 'page' }
+          1..2 | ForEach-Object { Invoke-WebRequest "$b/api/donnees" -Method Put -Headers $h -Body '{"version":1}' | Out-Null }
+          $r = Invoke-RestMethod "$b/api/donnees" -Headers $h
+          if ($r.version -ne 1) { throw 'donnees' }
+          if ((Invoke-WebRequest "$b/api/donnees" -SkipHttpErrorCheck).StatusCode -ne 403) { throw 'jeton' }
+          Stop-Process $p.Id
+      - uses: actions/upload-artifact@v4
+        with: { name: CasseRayon, path: dist/CasseRayon.exe }
